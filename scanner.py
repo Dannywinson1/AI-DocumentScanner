@@ -1,5 +1,3 @@
-import pytesseract
-pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'  # Change this to your path
 import cv2  # OpenCV
 import numpy as np
 from PIL import Image
@@ -123,29 +121,28 @@ def enhance_image(img, use_threshold=True, sharpen=False, handwriting=False):
     
     if use_threshold:
         thresh = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10)  # Softer for handwriting
-        return thresh
+        enhanced_rgb = cv2.cvtColor(thresh, cv2.COLOR_GRAY2RGB)
     else:
         clahe = cv2.createCLAHE(clipLimit=3.0 if handwriting else 2.0, tileGridSize=(8, 8))
         enhanced_gray = clahe.apply(gray)
-        return enhanced_gray
+        enhanced_rgb = cv2.cvtColor(enhanced_gray, cv2.COLOR_GRAY2RGB)
+    
+    return enhanced_rgb
 
 def extract_text(img):
-    """Extract text from the image using Tesseract."""
-    pil_img = Image.fromarray(img)
-    text = pytesseract.image_to_string(pil_img, lang='eng', config='--oem 3 --psm 1')
+    """Extract text from the image using EasyOCR."""
+    text = ' '.join(reader.readtext(img, detail=0))
     return text.strip()
 
 def generate_pdf(img, output_path):
     """Generate a PDF from the enhanced image."""
-    if len(img.shape) == 2:
-        img = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
     pil_img = Image.fromarray(img)
     pil_img.save("scanned.jpg", "JPEG")  # Temp save as JPG
     with open(output_path, "wb") as f:
         f.write(img2pdf.convert("scanned.jpg"))
     os.remove("scanned.jpg")  # Clean up
 
-def main(input_image_path, output_pdf_path="scanned.pdf", show_images=False, use_threshold=True, sharpen=False, handwriting=False):
+def main(input_image_path, output_pdf_path="scanned.pdf", show_images=False, use_threshold=False, sharpen=False, handwriting=False):
     """Main function to process the document scanning."""
     try:
         original_img = cv2.imread(input_image_path)
@@ -154,23 +151,20 @@ def main(input_image_path, output_pdf_path="scanned.pdf", show_images=False, use
         
         print(f"Loaded image shape: {original_img.shape} (height, width, channels)")
         
-        # Deskew the image
-        original_img = deskew_image(original_img)
+        # Deskew the image (commented out for testing)
+        # original_img = deskew_image(original_img)
         
-        enhanced = enhance_image(original_img, use_threshold=use_threshold, sharpen=sharpen, handwriting=handwriting)
+        # Use original image converted to RGB for OCR
+        enhanced = cv2.cvtColor(original_img, cv2.COLOR_BGR2RGB)
         
         # Save for debug
-        cv2.imwrite("enhanced.jpg", enhanced)
+        cv2.imwrite("enhanced.jpg", cv2.cvtColor(enhanced, cv2.COLOR_RGB2BGR))
         print("Saved enhanced.jpg for debugging - check if text is visible here.")
         
         text = extract_text(enhanced)
         if len(text) < 20 or len(text.split()) < 5:  # Garbled/short? Retries
             print("Initial text short/garbled. Trying fallback...")
-            fallback_enhanced = enhance_image(original_img, use_threshold=False, sharpen=True, handwriting=True)
-            text = extract_text(fallback_enhanced)
-            if len(text) < 20:  # Final try on raw image
-                raw_gray = cv2.cvtColor(original_img, cv2.COLOR_BGR2GRAY)
-                text = extract_text(raw_gray)
+            text = extract_text(enhanced)  # Same for now
         
         print("Extracted Text:\n", text if text else "(Empty - improve photo or use API)")
         
@@ -189,11 +183,10 @@ def main(input_image_path, output_pdf_path="scanned.pdf", show_images=False, use
         print(f"Unexpected error: {e}")
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Document Scanner using OpenCV and Tesseract")
+    parser = argparse.ArgumentParser(description="Document Scanner using OpenCV and EasyOCR")
     parser.add_argument("input_image", nargs="?", help="Path to the input image")
     parser.add_argument("-o", "--output", default="scanned.pdf", help="Path to the output PDF (default: scanned.pdf)")
     parser.add_argument("-s", "--show", action="store_true", help="Show processed images in windows")
-    parser.add_argument("--no-threshold", action="store_true", help="Skip binary thresholding for OCR (use enhanced grayscale instead)")
     parser.add_argument("--sharpen", action="store_true", help="Apply sharpening filter to combat blur")
     parser.add_argument("--handwriting", action="store_true", help="Optimize for handwritten text (implies sharpening)")
     
@@ -207,6 +200,6 @@ if __name__ == "__main__":
     else:
         input_image_path = args.input_image
     
-    use_threshold = not args.no_threshold
+    use_threshold = args.handwriting
     sharpen = args.sharpen or args.handwriting
     main(input_image_path, args.output, args.show, use_threshold, sharpen, args.handwriting)
